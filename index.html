@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WO Handover Tracker | MCC & Planning</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
+</head>
+<body class="bg-slate-100 text-slate-800 font-sans min-h-screen">
+
+  <!-- Top Header -->
+  <header class="bg-slate-900 text-white px-4 py-3 shadow flex flex-wrap items-center justify-between gap-2">
+    <div>
+      <h1 class="text-lg font-bold tracking-wide">✈️ WO Digital Handover</h1>
+      <p class="text-xs text-slate-400">Planning ↔ MCC ↔ Line Maintenance</p>
+    </div>
+    <div class="flex items-center gap-2">
+      <label class="text-xs text-slate-300">Active User:</label>
+      <input id="operatorName" type="text" placeholder="Enter your name..." 
+        class="px-2.5 py-1 rounded text-sm text-slate-900 font-medium w-40 focus:outline-none focus:ring-2 focus:ring-blue-400" />
+    </div>
+  </header>
+
+  <main class="max-w-5xl mx-auto p-4 space-y-5">
+
+    <!-- Live Status Counters -->
+    <section class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <div class="bg-white p-3 rounded-xl shadow-sm border-l-4 border-slate-500">
+        <div class="text-xs text-slate-500 uppercase font-semibold">1. Issued to MCC</div>
+        <div id="count-issued" class="text-2xl font-bold mt-1">0</div>
+      </div>
+      <div class="bg-white p-3 rounded-xl shadow-sm border-l-4 border-amber-500">
+        <div class="text-xs text-slate-500 uppercase font-semibold">2. With Line Maint</div>
+        <div id="count-lm" class="text-2xl font-bold text-amber-600 mt-1">0</div>
+      </div>
+      <div class="bg-white p-3 rounded-xl shadow-sm border-l-4 border-blue-500">
+        <div class="text-xs text-slate-500 uppercase font-semibold">3. Returned to MCC</div>
+        <div id="count-mcc" class="text-2xl font-bold text-blue-600 mt-1">0</div>
+      </div>
+      <div class="bg-white p-3 rounded-xl shadow-sm border-l-4 border-emerald-500">
+        <div class="text-xs text-slate-500 uppercase font-semibold">4. Signed by Planner</div>
+        <div id="count-signed" class="text-2xl font-bold text-emerald-600 mt-1">0</div>
+      </div>
+    </section>
+
+    <!-- Main Action Panel: Scan & Update -->
+    <section class="bg-white p-4 rounded-xl shadow-sm space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+        <h2 class="font-bold text-base">📷 Quick Barcode Scan / Entry</h2>
+        <button id="toggleCameraBtn" onclick="toggleCamera()" 
+          class="bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg">
+          Open Phone Camera
+        </button>
+      </div>
+
+      <!-- Camera Viewport -->
+      <div id="reader" class="w-full max-w-md mx-auto hidden rounded-lg overflow-hidden border"></div>
+
+      <!-- Step A: Select Handover Action -->
+      <div>
+        <label class="block text-xs font-semibold text-slate-500 uppercase mb-1.5">Step 1: Select Handover Stage</label>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <button type="button" onclick="setStage('WITH_LM')" id="btn-WITH_LM"
+            class="stage-btn border-2 border-amber-500 bg-amber-50 text-amber-900 font-semibold py-2.5 px-3 rounded-lg text-sm text-left">
+            📤 MCC → Issue to LM
+            <span class="block text-xs font-normal text-amber-700">Hand over WO to Line Maint</span>
+          </button>
+          <button type="button" onclick="setStage('RETURNED_MCC')" id="btn-RETURNED_MCC"
+            class="stage-btn border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold py-2.5 px-3 rounded-lg text-sm text-left">
+            📥 MCC ← Receive from LM
+            <span class="block text-xs font-normal text-slate-500">Completed WO back at MCC</span>
+          </button>
+          <button type="button" onclick="setStage('SIGNED_PLANNER')" id="btn-SIGNED_PLANNER"
+            class="stage-btn border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold py-2.5 px-3 rounded-lg text-sm text-left">
+            ✅ Planner Sign-Off
+            <span class="block text-xs font-normal text-slate-500">Collect & digitally sign WO</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Step B: Scan or Type Barcode -->
+      <div>
+        <label class="block text-xs font-semibold text-slate-500 uppercase mb-1">Step 2: Scan Barcode (Camera or USB Scanner) / Type WO#</label>
+        <form onsubmit="handleManualSubmit(event)" class="flex gap-2">
+          <input id="woInput" type="text" placeholder="Scan barcode or type WO number..." autofocus
+            class="flex-1 border border-slate-300 rounded-lg px-3 py-2.5 text-base font-mono focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white font-semibold px-5 py-2.5 rounded-lg">
+            Log Scan
+          </button>
+        </form>
+        <p id="scanFeedback" class="text-sm font-medium mt-2 min-h-[20px]"></p>
+      </div>
+    </section>
+
+    <!-- Planner Weekly Upload & Export Tools -->
+    <section class="bg-white p-4 rounded-xl shadow-sm flex flex-wrap items-center justify-between gap-4">
+      <div class="space-y-1">
+        <h3 class="font-bold text-sm">📋 Planner Weekly WO Batch Upload</h3>
+        <p class="text-xs text-slate-500">Upload CSV with columns: <code class="bg-slate-100 px-1">WO_Number, Title, Aircraft, Due_Date</code></p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <label class="cursor-pointer bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 text-xs font-semibold px-3 py-2 rounded-lg">
+          ⬆️ Import Weekly CSV
+          <input type="file" id="csvFileInput" accept=".csv" class="hidden" onchange="handleCSVUpload(event)" />
+        </label>
+        <button onclick="addSingleWO()" class="bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 text-xs font-semibold px-3 py-2 rounded-lg">
+          + Add 1 WO
+        </button>
+        <button onclick="exportCSV()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-3 py-2 rounded-lg">
+          ⬇️ Export Report (CSV)
+        </button>
+      </div>
+    </section>
+
+    <!-- Live Work Order Tracking Table -->
+    <section class="bg-white rounded-xl shadow-sm overflow-hidden">
+      <div class="p-4 border-b flex flex-wrap items-center justify-between gap-2">
+        <h2 class="font-bold text-base">Live Work Order Register</h2>
+        <div class="flex gap-2">
+          <input id="searchBox" type="text" oninput="renderTable()" placeholder="Search WO# or Title..." 
+            class="border border-slate-300 rounded-lg px-3 py-1.5 text-sm" />
+          <select id="statusFilter" onchange="renderTable()" class="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm">
+            <option value="ALL">All Statuses</option>
+            <option value="ISSUED_MCC">1. Issued to MCC</option>
+            <option value="WITH_LM">2. With Line Maint</option>
+            <option value="RETURNED_MCC">3. Returned to MCC</option>
+            <option value="SIGNED_PLANNER">4. Signed by Planner</option>
+          </select>
+        </div>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr class="bg-slate-50 border-b text-xs uppercase text-slate-500">
+              <th class="p-3">WO Number</th>
+              <th class="p-3">Title / Task</th>
+              <th class="p-3">A/C</th>
+              <th class="p-3">Current Status</th>
+              <th class="p-3">Last Action By & Time</th>
+            </tr>
+          </thead>
+          <tbody id="woTableBody" class="divide-y divide-slate-100">
+            <tr><td colspan="5" class="p-6 text-center text-slate-400">Loading Work Orders...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Firebase SDK -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import { getFirestore, collection, doc, setDoc, updateDoc, onSnapshot, serverTimestamp } 
+      from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+    // TODO: PASTE YOUR FIREBASE CONFIG HERE
+    const firebaseConfig = {
+      apiKey: "AIzaSyCPcTZBqDCSJXxAzBrxFxyTt5ccecufizA",
+      authDomain: "wo-tracking-15e1f.firebaseapp.com",
+      projectId: "wo-tracking-15e1f",
+      storageBucket: "wo-tracking-15e1f.firebasestorage.app",
+      messagingSenderId: "280968315714",
+      appId: "1:280968315714:web:10616a1287fdf62dae7edb"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+    const woCollection = collection(db, "work_orders");
+
+    let allWOs = [];
+    let currentStage = "WITH_LM";
+    let html5QrCode = null;
+    let cameraRunning = false;
+
+    // Persist operator name locally on device
+    const opInput = document.getElementById("operatorName");
+    opInput.value = localStorage.getItem("wo_operator") || "";
+    opInput.addEventListener("input", () => localStorage.setItem("wo_operator", opInput.value));
+
+    // Real-time listener
+    onSnapshot(woCollection, (snapshot) => {
+      allWOs = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+      updateCounts();
+      renderTable();
+    });
+
+    window.setStage = (stage) => {
+      currentStage = stage;
+      document.querySelectorAll(".stage-btn").forEach(btn => {
+        btn.className = "stage-btn border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold py-2.5 px-3 rounded-lg text-sm text-left";
+      });
+      const active = document.getElementById("btn-" + stage);
+      active.className = "stage-btn border-2 border-blue-600 bg-blue-50 text-blue-900 font-semibold py-2.5 px-3 rounded-lg text-sm text-left";
+      document.getElementById("woInput").focus();
+    };
+
+    window.processBarcode = async (rawCode) => {
+      const code = rawCode.trim().toUpperCase();
+      if (!code) return;
+
+      const operator = opInput.value.trim() || "Unknown Staff";
+      const feedback = document.getElementById("scanFeedback");
+      const nowStr = new Date().toLocaleString();
+
+      try {
+        const existing = allWOs.find(w => w.id === code);
+        const woRef = doc(db, "work_orders", code);
+
+        if (existing) {
+          await updateDoc(woRef, {
+            status: currentStage,
+            lastBy: operator,
+            lastTime: nowStr,
+            updatedAt: serverTimestamp()
+          });
+        } else {
+          // Auto-create if scanned before CSV upload
+          await setDoc(woRef, {
+            woNumber: code,
+            title: "(Unlisted / Ad-hoc WO)",
+            aircraft: "-",
+            dueDate: "-",
+            status: currentStage,
+            lastBy: operator,
+            lastTime: nowStr,
+            updatedAt: serverTimestamp()
+          });
+        }
+
+        feedback.className = "text-sm font-semibold mt-2 text-emerald-600";
+        feedback.textContent = `✔ ${code} updated to [${formatStatusLabel(currentStage)}] by ${operator}`;
+        if (navigator.vibrate) navigator.vibrate(100);
+      } catch (err) {
+        feedback.className = "text-sm font-semibold mt-2 text-red-600";
+        feedback.textContent = `Error: ${err.message}`;
+      }
+    };
+
+    window.handleManualSubmit = (e) => {
+      e.preventDefault();
+      const input = document.getElementById("woInput");
+      processBarcode(input.value);
+      input.value = "";
+    };
+
+    window.toggleCamera = async () => {
+      const readerDiv = document.getElementById("reader");
+      const btn = document.getElementById("toggleCameraBtn");
+
+      if (cameraRunning && html5QrCode) {
+        await html5QrCode.stop();
+        readerDiv.classList.add("hidden");
+        btn.textContent = "Open Phone Camera";
+        cameraRunning = false;
+        return;
+      }
+
+      readerDiv.classList.remove("hidden");
+      btn.textContent = "Close Camera";
+      html5QrCode = new Html5Qrcode("reader");
+
+      let lastScanned = "";
+      let lastScanTime = 0;
+
+      try {
+        await html5QrCode.start(
+          { facingMode: "environment" },
+          { fps: 10, qrbox: { width: 260, height: 120 } },
+          (decodedText) => {
+            const now = Date.now();
+            // Prevent duplicate scans within 2.5 seconds
+            if (decodedText === lastScanned && now - lastScanTime < 2500) return;
+            lastScanned = decodedText;
+            lastScanTime = now;
+            processBarcode(decodedText);
+          }
+        );
+        cameraRunning = true;
+      } catch (err) {
+        alert("Camera access failed. Ensure site is opened via HTTPS: " + err);
+        readerDiv.classList.add("hidden");
+        btn.textContent = "Open Phone Camera";
+      }
+    };
+
+    window.handleCSVUpload = (event) => {
+      const file = event.target.files[0];
+      if (!file) return;
+      const operator = opInput.value.trim() || "Planner";
+      const nowStr = new Date().toLocaleString();
+
+      const reader = new FileReader();
+      reader.onload = async (e) => {
+        const lines = e.target.result.split(/\r?\n/).filter(l => l.trim());
+        let imported = 0;
+
+        // Skip header row if first column looks like text header
+        const startIdx = lines[0].toLowerCase().includes("wo") ? 1 : 0;
+
+        for (let i = startIdx; i < lines.length; i++) {
+          const cols = lines[i].split(",").map(c => c.trim().replace(/^"|"$/g, ""));
+          const woNum = (cols[0] || "").toUpperCase();
+          if (!woNum) continue;
+
+          await setDoc(doc(db, "work_orders", woNum), {
+            woNumber: woNum,
+            title: cols[1] || "Scheduled Maintenance",
+            aircraft: cols[2] || "-",
+            dueDate: cols[3] || "-",
+            status: "ISSUED_MCC",
+            lastBy: operator,
+            lastTime: nowStr,
+            updatedAt: serverTimestamp()
+          }, { merge: true });
+          imported++;
+        }
+        alert(`Imported ${imported} Work Orders to MCC queue!`);
+        event.target.value = "";
+      };
+      reader.readAsText(file);
+    };
+
+    window.addSingleWO = async () => {
+      const woNum = prompt("Enter Work Order Number (matches barcode):");
+      if (!woNum) return;
+      const title = prompt("Enter WO Title / Description:") || "Routine Task";
+      const aircraft = prompt("Enter Aircraft Reg (e.g. RDPL-34224):") || "-";
+      const operator = opInput.value.trim() || "Planner";
+
+      await setDoc(doc(db, "work_orders", woNum.trim().toUpperCase()), {
+        woNumber: woNum.trim().toUpperCase(),
+        title,
+        aircraft,
+        dueDate: "-",
+        status: "ISSUED_MCC",
+        lastBy: operator,
+        lastTime: new Date().toLocaleString(),
+        updatedAt: serverTimestamp()
+      });
+    };
+
+    window.exportCSV = () => {
+      const headers = ["WO_Number,Title,Aircraft,Status,Last_By,Last_Time"];
+      const rows = allWOs.map(w => 
+        `"${w.woNumber}","${(w.title || "").replace(/"/g, '""')}","${w.aircraft}","${formatStatusLabel(w.status)}","${w.lastBy}","${w.lastTime}"`
+      );
+      const blob = new Blob([headers.concat(rows).join("\n")], { type: "text/csv" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `WO_Handover_Log_${new Date().toISOString().slice(0,10)}.csv`;
+      a.click();
+    };
+
+    function formatStatusLabel(status) {
+      const map = {
+        ISSUED_MCC: "1. Issued to MCC",
+        WITH_LM: "2. With Line Maint",
+        RETURNED_MCC: "3. Returned to MCC",
+        SIGNED_PLANNER: "4. Signed by Planner"
+      };
+      return map[status] || status;
+    }
+
+    function badgeClass(status) {
+      const map = {
+        ISSUED_MCC: "bg-slate-100 text-slate-700",
+        WITH_LM: "bg-amber-100 text-amber-800",
+        RETURNED_MCC: "bg-blue-100 text-blue-800",
+        SIGNED_PLANNER: "bg-emerald-100 text-emerald-800"
+      };
+      return map[status] || "bg-slate-100";
+    }
+
+    function updateCounts() {
+      document.getElementById("count-issued").textContent = allWOs.filter(w => w.status === "ISSUED_MCC").length;
+      document.getElementById("count-lm").textContent = allWOs.filter(w => w.status === "WITH_LM").length;
+      document.getElementById("count-mcc").textContent = allWOs.filter(w => w.status === "RETURNED_MCC").length;
+      document.getElementById("count-signed").textContent = allWOs.filter(w => w.status === "SIGNED_PLANNER").length;
+    }
+
+    window.renderTable = () => {
+      const query = document.getElementById("searchBox").value.toLowerCase();
+      const filter = document.getElementById("statusFilter").value;
+      const tbody = document.getElementById("woTableBody");
+
+      const filtered = allWOs.filter(w => {
+        const matchesStatus = filter === "ALL" || w.status === filter;
+        const matchesSearch = (w.woNumber || "").toLowerCase().includes(query) || 
+                              (w.title || "").toLowerCase().includes(query) ||
+                              (w.aircraft || "").toLowerCase().includes(query);
+        return matchesStatus && matchesSearch;
+      });
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="5" class="p-6 text-center text-slate-400">No matching Work Orders found.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(w => `
+        <tr class="hover:bg-slate-50">
+          <td class="p-3 font-mono font-bold text-slate-900">${w.woNumber}</td>
+          <td class="p-3">${w.title || "-"}</td>
+          <td class="p-3 font-medium">${w.aircraft || "-"}</td>
+          <td class="p-3"><span class="px-2.5 py-1 rounded-full text-xs font-semibold ${badgeClass(w.status)}">${formatStatusLabel(w.status)}</span></td>
+          <td class="p-3 text-xs text-slate-500">${w.lastBy || "-"}<br>${w.lastTime || ""}</td>
+        </tr>
+      `).join("");
+    };
+  </script>
+</body>
+</html>
